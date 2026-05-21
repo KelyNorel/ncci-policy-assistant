@@ -154,7 +154,7 @@ Key findings:
 
 ---
 
-## Built With
+## Stack
 
 - [Streamlit](https://streamlit.io/) — UI framework
 - [ChromaDB](https://www.trychroma.com/) — Local vector store
