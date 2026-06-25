@@ -1,6 +1,6 @@
 # 2026 Medicare NCCI Policy Assistant
 
-An AI-powered application for exploring the 2026 CMS Medicare National Correct Coding Initiative (NCCI) Coding Policy Manual. Built as a take-home assignment for Claritev's Agent Foundation Team / Innovation group.
+An AI-powered application for exploring the 2026 CMS Medicare National Correct Coding Initiative (NCCI) Coding Policy Manual. 
 
 ---
 
