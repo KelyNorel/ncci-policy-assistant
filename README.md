@@ -32,7 +32,8 @@ ingest.py       → pdfplumber extraction → section detection → chunking
                 → all-MiniLM-L6-v2 embeddings → ChromaDB (local)
      │
      ▼
-retriever.py    → query embedding → fetch 15 candidates
+retriever.py    → embedding search + BM25 keyword search (15 candidates each)
+                → merged with reciprocal rank fusion → top 15
                 → MMR re-ranking (diversity=0.4)
                 → per-page limit (max 2 chunks/page)
                 → minimum score filter (MIN_SCORE=0.42)
@@ -126,7 +127,7 @@ Claritev/
 | Vector store | ChromaDB (local) | Zero infrastructure, persistent, no API keys |
 | Embeddings | all-MiniLM-L6-v2 | Fast, local, no cost, good semantic similarity |
 | LLM | Claude Sonnet 4.6 | Strong instruction-following, reliable citation behavior |
-| Retrieval | MMR + page limit + score filter | Balances relevance and diversity, prevents redundant sources |
+| Retrieval | Hybrid (embeddings + BM25) + MMR + page limit + score filter | BM25 helps with exact terms such as CPT codes; MMR balances relevance and diversity, prevents redundant sources |
 | Deduplication | Cosine similarity (threshold=0.90) | Handles verbatim boilerplate repeated across chapters |
 
 ---
@@ -136,6 +137,8 @@ Claritev/
 The system was evaluated against a 10-query gold standard set using Claude Sonnet 4.6 with the full PDF as ground truth (see `eval_set.md`).
 
 **Result: 8 Pass / 1 Partial Pass / 1 Fail = 85% quality score**
+
+This score was measured in April 2026, before BM25 keyword search was added; it has not been re-measured since.
 
 Key findings:
 - Strong hallucination resistance — system never fabricated information

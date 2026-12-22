@@ -49,6 +49,11 @@ def clean_line(line: str) -> str:
 
 def extract_pages(pdf_path: str) -> list[dict]:
     """Return list of {page_num, text} dicts."""
+    path = Path(pdf_path)
+    if not path.exists():
+        raise FileNotFoundError(f"PDF not found: {path}")
+    if not path.is_file():
+        raise ValueError(f"PDF path is not a file: {path}")
     pages = []
     with pdfplumber.open(pdf_path) as pdf:
         for i, page in enumerate(pdf.pages):
@@ -240,7 +245,7 @@ def main():
             continue
         keep.append(i)
         for j in range(i + 1, len(chunks)):
-            if sim_matrix[i, j] > 0.95:
+            if sim_matrix[i, j] > 0.9:
                 dropped.add(j)
 
     chunks         = [chunks[i] for i in keep]

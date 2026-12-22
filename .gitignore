@@ -1,5 +1,4 @@
 Code/.env
-Code/chroma_db/
 Code/__pycache__/
 Code/*.pyc
 Code/.ipynb_checkpoints/

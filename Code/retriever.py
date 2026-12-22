@@ -1,12 +1,17 @@
 """
 retriever.py
 Queries ChromaDB and returns ranked chunks with citation metadata.
-Uses MMR (Maximal Marginal Relevance) to balance relevance and diversity,
-plus a per-page limit to avoid redundant chunks from the same page.
+Combines dense (embedding) search with BM25 lexical search over the same
+chunks, merged via reciprocal rank fusion, then re-ranks with MMR
+(Maximal Marginal Relevance) to balance relevance and diversity, plus a
+per-page limit to avoid redundant chunks from the same page.
 """
+
+import re
 
 import numpy as np
 import chromadb
+from rank_bm25 import BM25Okapi
 from sentence_transformers import SentenceTransformer
 
 CHROMA_DIR    = "chroma_db"
@@ -17,10 +22,13 @@ FETCH_K       = 15    # candidates fetched before MMR filtering
 MMR_DIVERSITY = 0.4   # 0 = pure relevance, 1 = pure diversity
 MAX_PER_PAGE  = 2     # max chunks from the same page
 MIN_SCORE = 0.42  # minimum relevance score to include a chunk
+RRF_K = 60  # reciprocal rank fusion constant (standard default)
 
 # Singletons — loaded once per process
 _model      = None
 _collection = None
+_bm25       = None
+_bm25_ids   = None
 
 
 def _get_model():
@@ -36,6 +44,33 @@ def _get_collection():
         client      = chromadb.PersistentClient(path=CHROMA_DIR)
         _collection = client.get_collection(COLLECTION)
     return _collection
+
+
+def _tokenize(text: str) -> list[str]:
+    return re.findall(r"\w+", text.lower())
+
+
+def _get_bm25():
+    """Build (once) a BM25 index over every chunk in the collection."""
+    global _bm25, _bm25_ids
+    if _bm25 is None:
+        collection = _get_collection()
+        corpus     = collection.get(include=["documents"])
+        _bm25_ids  = corpus["ids"]
+        _bm25      = BM25Okapi([_tokenize(doc) for doc in corpus["documents"]])
+    return _bm25, _bm25_ids
+
+
+def _reciprocal_rank_fusion(ranked_id_lists: list[list[str]], k: int = RRF_K) -> dict[str, float]:
+    """
+    Merge multiple ranked id lists into one score per id:
+      score(id) = sum over lists containing id of 1 / (k + rank)
+    """
+    scores: dict[str, float] = {}
+    for ranked_ids in ranked_id_lists:
+        for rank, doc_id in enumerate(ranked_ids):
+            scores[doc_id] = scores.get(doc_id, 0.0) + 1.0 / (k + rank + 1)
+    return scores
 
 
 def _cosine_sim(a: np.ndarray, b: np.ndarray) -> float:
@@ -85,41 +120,70 @@ def _mmr(
 
 def retrieve(query: str, top_k: int = TOP_K, fetch_k: int = FETCH_K) -> list[dict]:
     """
-    Returns top_k diverse, relevant chunks using MMR re-ranking,
-    with a limit of MAX_PER_PAGE chunks per page to avoid redundancy.
+    Returns top_k diverse, relevant chunks by combining dense (embedding)
+    search and BM25 lexical search via reciprocal rank fusion, then
+    re-ranking with MMR, with a limit of MAX_PER_PAGE chunks per page to
+    avoid redundancy.
 
     Each chunk is a dict:
       {text, chapter, section_letter, section_title, page_start, score}
     """
     model      = _get_model()
     collection = _get_collection()
+    bm25, bm25_ids = _get_bm25()
 
     query_emb = model.encode([query])[0]
 
-    results = collection.query(
+    # ── Dense (embedding) search ──
+    dense_results = collection.query(
         query_embeddings=[query_emb.tolist()],
         n_results=min(fetch_k, collection.count()),
-        include=["documents", "metadatas", "distances", "embeddings"],
+        include=["documents", "metadatas", "embeddings"],
     )
+    dense_ids = dense_results["ids"][0]
+
+    chunk_info = {
+        doc_id: {"text": doc, "metadata": meta, "embedding": np.array(emb)}
+        for doc_id, doc, meta, emb in zip(
+            dense_ids,
+            dense_results["documents"][0],
+            dense_results["metadatas"][0],
+            dense_results["embeddings"][0],
+        )
+    }
+
+    # ── BM25 lexical search over the same chunks ──
+    bm25_scores = bm25.get_scores(_tokenize(query))
+    ranked_idx  = np.argsort(bm25_scores)[::-1]
+    lexical_ids = [bm25_ids[i] for i in ranked_idx[:fetch_k] if bm25_scores[i] > 0]
+
+    # ── Merge the two ranked lists with reciprocal rank fusion ──
+    fused_scores = _reciprocal_rank_fusion([dense_ids, lexical_ids])
+    fused_ids    = sorted(fused_scores, key=fused_scores.get, reverse=True)[:fetch_k]
+
+    # Fetch chunk data for any fused ids the dense query didn't already return
+    missing_ids = [doc_id for doc_id in fused_ids if doc_id not in chunk_info]
+    if missing_ids:
+        extra = collection.get(ids=missing_ids, include=["documents", "metadatas", "embeddings"])
+        for doc_id, doc, meta, emb in zip(extra["ids"], extra["documents"], extra["metadatas"], extra["embeddings"]):
+            chunk_info[doc_id] = {"text": doc, "metadata": meta, "embedding": np.array(emb)}
 
     candidates     = []
     candidate_embs = []
 
-    for doc, meta, dist, emb in zip(
-        results["documents"][0],
-        results["metadatas"][0],
-        results["distances"][0],
-        results["embeddings"][0],
-    ):
+    for doc_id in fused_ids:
+        info = chunk_info[doc_id]
+        meta = info["metadata"]
+        emb  = info["embedding"]
         candidates.append({
-            "text":           doc,
+            "text":           info["text"],
             "chapter":        meta.get("chapter", ""),
             "section_letter": meta.get("section_letter", ""),
             "section_title":  meta.get("section_title", ""),
             "page_start":     meta.get("page_start", ""),
-            "score":          round(1 - dist, 3),
+            "score":          round(_cosine_sim(query_emb, emb), 3),
         })
-        candidate_embs.append(np.array(emb))
+        candidate_embs.append(emb)
 
     candidate_embs = np.array(candidate_embs)
 

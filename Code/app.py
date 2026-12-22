@@ -28,6 +28,15 @@ st.set_page_config(
     layout="wide",
 )
 
+#increase font size
+st.markdown("""
+    <style>
+    html, body, [class*="css"] {
+        font-size: 18px;
+    }
+    </style>
+""", unsafe_allow_html=True)
+
 st.title("🏥 2026 Medicare NCCI Policy Assistant")
 st.caption("AI-powered exploration of the CMS National Correct Coding Initiative Policy Manual")
 

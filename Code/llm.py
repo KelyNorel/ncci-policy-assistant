@@ -4,14 +4,34 @@ Wraps Anthropic API calls for:
   - RAG-grounded Q&A (chat)
   - Structured policy insights (insights feature)
   - CPT code pair analysis (CPT Analyzer feature)
+
+API calls are retried with exponential backoff on transient failures
+(rate limits, timeouts, connection errors, 5xx) via _create_with_retry().
 """
 
+import logging
 import os
+import random
+import time
+
 import anthropic
 from dotenv import load_dotenv
 load_dotenv()
 
 MODEL = "claude-sonnet-4-20250514"
+
+MAX_RETRIES = 3     # retry attempts after the initial call
+RETRY_BASE_DELAY = 1.0  # seconds; doubles each attempt, plus jitter
+
+# Transient errors worth retrying — auth/bad-request/etc. fail fast instead.
+RETRYABLE_ERRORS = (
+    anthropic.APIConnectionError,
+    anthropic.APITimeoutError,
+    anthropic.RateLimitError,
+    anthropic.InternalServerError,
+)
+
+logger = logging.getLogger(__name__)
 
 _client = None
 
@@ -27,6 +47,26 @@ def _get_client():
             )
         _client = anthropic.Anthropic(api_key=api_key)
     return _client
+
+
+def _create_with_retry(client: anthropic.Anthropic, **kwargs):
+    """
+    Wraps client.messages.create with exponential backoff retry on
+    transient errors (rate limits, timeouts, connection issues, 5xx).
+    Non-retryable errors (auth, bad request, etc.) propagate immediately.
+    """
+    for attempt in range(MAX_RETRIES + 1):
+        try:
+            return client.messages.create(**kwargs)
+        except RETRYABLE_ERRORS as e:
+            if attempt == MAX_RETRIES:
+                raise
+            delay = RETRY_BASE_DELAY * (2 ** attempt) + random.uniform(0, 0.5)
+            logger.warning(
+                "Claude API call failed (%s: %s), retrying in %.1fs (attempt %d/%d)",
+                type(e).__name__, e, delay, attempt + 1, MAX_RETRIES,
+            )
+            time.sleep(delay)
 
 
 # ── Chat (RAG Q&A) ───────────────────────────────────────────────────────────
@@ -59,7 +99,8 @@ Answer based on the sources above. Cite [SOURCE N] inline."""
         messages.extend(history)
     messages.append({"role": "user", "content": user_message})
 
-    response = client.messages.create(
+    response = _create_with_retry(
+        client,
         model=MODEL,
         max_tokens=1024,
         system=CHAT_SYSTEM,
@@ -102,7 +143,8 @@ def get_insights(topic: str, context: str) -> str:
 
 Please provide a structured policy summary for: {topic}"""
 
-    response = client.messages.create(
+    response = _create_with_retry(
+        client,
         model=MODEL,
         max_tokens=1024,
         system=INSIGHTS_SYSTEM,
@@ -188,7 +230,8 @@ def analyze_single_cpt(code: str, context: str) -> str:
 
 Please analyze the NCCI policies applicable to CPT code {code}."""
 
-    response = client.messages.create(
+    response = _create_with_retry(
+        client,
         model=MODEL,
         max_tokens=1200,
         system=system,
@@ -214,7 +257,8 @@ def analyze_cpt_pair(code1: str, code2: str, context: str) -> str:
 
 Please analyze whether CPT codes {code1} and {code2} can be reported together, and what NCCI policies apply to this pair."""
 
-    response = client.messages.create(
+    response = _create_with_retry(
+        client,
         model=MODEL,
         max_tokens=1200,
         system=system,
