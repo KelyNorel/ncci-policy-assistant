@@ -18,7 +18,11 @@ import anthropic
 from dotenv import load_dotenv
 load_dotenv()
 
-MODEL = "claude-sonnet-4-20250514"
+# claude-sonnet-4-20250514 was retired on 2026-06-15.
+MODEL = "claude-sonnet-5-6"
+# This model always thinks before answering and the thinking counts toward
+# max_tokens, so the limit is well above the length of a typical answer (~1,000).
+MAX_TOKENS = 8000
 
 MAX_RETRIES = 3     # retry attempts after the initial call
 RETRY_BASE_DELAY = 1.0  # seconds; doubles each attempt, plus jitter
@@ -69,6 +73,17 @@ def _create_with_retry(client: anthropic.Anthropic, **kwargs):
             time.sleep(delay)
 
 
+def _answer_text(response) -> str:
+    """Return only the text of the answer (a response can start with a thinking block)."""
+    text = "".join(block.text for block in response.content if block.type == "text")
+    if response.stop_reason == "refusal":
+        return "The model declined to answer this question."
+    if response.stop_reason == "max_tokens":
+        logger.warning("Answer reached max_tokens (%d) and may be cut off", MAX_TOKENS)
+        text += "\n\n*(This answer reached the length limit and may be incomplete.)*"
+    return text
+
+
 # ── Chat (RAG Q&A) ───────────────────────────────────────────────────────────
 
 CHAT_SYSTEM = """You are an expert assistant on the 2026 CMS Medicare NCCI (National Correct Coding Initiative) Coding Policy Manual.
@@ -102,12 +117,12 @@ Answer based on the sources above. Cite [SOURCE N] inline."""
     response = _create_with_retry(
         client,
         model=MODEL,
-        max_tokens=1024,
+        max_tokens=MAX_TOKENS,
         system=CHAT_SYSTEM,
         messages=messages,
     )
 
-    return response.content[0].text
+    return _answer_text(response)
 
 
 # ── Insights ─────────────────────────────────────────────────────────────────
@@ -146,12 +161,12 @@ Please provide a structured policy summary for: {topic}"""
     response = _create_with_retry(
         client,
         model=MODEL,
-        max_tokens=1024,
+        max_tokens=MAX_TOKENS,
         system=INSIGHTS_SYSTEM,
         messages=[{"role": "user", "content": user_message}],
     )
 
-    return response.content[0].text
+    return _answer_text(response)
 
 
 # ── CPT Code Analyzer ────────────────────────────────────────────────────────
@@ -233,12 +248,12 @@ Please analyze the NCCI policies applicable to CPT code {code}."""
     response = _create_with_retry(
         client,
         model=MODEL,
-        max_tokens=1200,
+        max_tokens=MAX_TOKENS,
         system=system,
         messages=[{"role": "user", "content": user_message}],
     )
 
-    return response.content[0].text
+    return _answer_text(response)
 
 
 def analyze_cpt_pair(code1: str, code2: str, context: str) -> str:
@@ -260,9 +275,9 @@ Please analyze whether CPT codes {code1} and {code2} can be reported together, a
     response = _create_with_retry(
         client,
         model=MODEL,
-        max_tokens=1200,
+        max_tokens=MAX_TOKENS,
         system=system,
         messages=[{"role": "user", "content": user_message}],
     )
 
-    return response.content[0].text
+    return _answer_text(response)

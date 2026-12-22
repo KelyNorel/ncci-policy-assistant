@@ -40,7 +40,7 @@ retriever.py    → embedding search + BM25 keyword search (15 candidates each)
      │
      ▼
 llm.py          → format context with [SOURCE N] labels
-                → Claude Sonnet 4.6 API call
+                → Claude Sonnet 5.6 API call
                 → grounded response with inline citations
      │
      ▼
@@ -126,7 +126,7 @@ Claritev/
 |----------|--------|-----------|
 | Vector store | ChromaDB (local) | Zero infrastructure, persistent, no API keys |
 | Embeddings | all-MiniLM-L6-v2 | Fast, local, no cost, good semantic similarity |
-| LLM | Claude Sonnet 4.6 | Strong instruction-following, reliable citation behavior |
+| LLM | Claude Sonnet 5.6 | Strong instruction-following, reliable citation behavior |
 | Retrieval | Hybrid (embeddings + BM25) + MMR + page limit + score filter | BM25 helps with exact terms such as CPT codes; MMR balances relevance and diversity, prevents redundant sources |
 | Deduplication | Cosine similarity (threshold=0.90) | Handles verbatim boilerplate repeated across chapters |
 
@@ -138,7 +138,7 @@ The system was evaluated against a 10-query gold standard set using Claude Sonne
 
 **Result: 8 Pass / 1 Partial Pass / 1 Fail = 85% quality score**
 
-This score was measured in April 2026, before BM25 keyword search was added; it has not been re-measured since.
+This score was measured in April 2026 with `claude-sonnet-4-20250514` (since retired) and before BM25 keyword search was added; it has not been re-measured with the current version.
 
 Key findings:
 - Strong hallucination resistance — system never fabricated information
@@ -163,7 +163,7 @@ Key findings:
 - [ChromaDB](https://www.trychroma.com/) — Local vector store
 - [sentence-transformers](https://www.sbert.net/) — Local embeddings (all-MiniLM-L6-v2)
 - [pdfplumber](https://github.com/jsvine/pdfplumber) — PDF text extraction
-- [Anthropic Claude API](https://www.anthropic.com/) — LLM (claude-sonnet-4-20250514)
+- [Anthropic Claude API](https://www.anthropic.com/) — LLM (`claude-sonnet-5-6`)
 - [python-dotenv](https://github.com/theskumar/python-dotenv) — Environment variable management
 
 ---
